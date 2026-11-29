@@ -12,8 +12,10 @@ TARGET = pcie_sim
 VERILATOR = verilator
 NUM_THREADS = 4
 TOP_MODULE = sim
-ENABLE_TRACE = 0
-WAVEFORM_NAME = sim
+ENABLE_TEST ?= $(if $(filter test,$(MAKECMDGOALS)),1,0)
+ENABLE_TRACE ?= $(if $(filter trace,$(MAKECMDGOALS)),1,0)
+ENABLE_DEBUG ?= $(if $(filter debug,$(MAKECMDGOALS)),1,0)
+WAVEFORM_NAME ?= pcie_cosim
 # SW Log Level (0-50): 0=NONE, 10=CRITICAL, 20=ERROR, 30=WARNING, 40=INFO, 50=DEBUG
 LOG_LEVEL = 40
 ENABLE_SW_LOGS = 1
@@ -62,18 +64,44 @@ HEFLAGS = -DENABLE_LOGS=$(ENABLE_HW_LOGS)
 SEFLAGS = -DENABLE_SW_LOGS=$(ENABLE_SW_LOGS) -DLOG_LEVEL=$(LOG_LEVEL) -DENABLE_WAIT_LIMIT=$(ENABLE_WAIT_LIMIT) -DENABLE_PKT_LOGS=$(ENABLE_PKT_LOGS) -DENABLE_PCI_INT_TEST=$(ENABLE_PCI_INT_TEST)
 NFLAGS = -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-CASEX -Wno-COMBDLY -Wno-UNOPTFLAT --no-timing -Wno-fatal
 DFLAGS = --converge-limit 2000 --x-assign unique --x-initial unique -DVL_DEBUG
+OFLAGS ?= $(if $(filter 1,$(ENABLE_DEBUG)),-g -O0,-O3)
 VFLAGS = $(strip -I$(OPEN_PCIE_EP_PATH) $(NFLAGS) $(HEFLAGS))
-OFLAGS = -O3
 CFLAGS = $(strip -fPIC -fcoroutines $(OFLAGS) $(INC_FLAGS) $(SEFLAGS))
 LDFLAGS = -lrt -lpthread
 LDFLAGS += -L$(LIBVFIO_PATH)/build/lib -Wl,-rpath,$(LIBVFIO_PATH)/build/lib -lvfio-user
 
-all: $(TARGET)
+ifeq ($(ENABLE_TRACE),1)
+    VFLAGS += --trace
+    CFLAGS += -DENABLE_TRACE=1 -DWAVEFORM_NAME=$(WAVEFORM_NAME)
+endif
 
-debug: OFLAGS = -g -O0
-debug: $(TARGET)
+ifeq ($(ENABLE_TEST),1)
+    CPP_SOURCES += $(TEST_CPP_SOURCES)
+    CFLAGS += -DENABLE_TEST=1
+endif
 
-$(TARGET): clean $(HDL_SOURCES) $(CPP_SOURCES) $(COSIM_CPP_SOURCES)
+TARGET_PATH := $(BUILD_DIR)/$(TARGET)
+BUILD_FLAGS_FILE := $(BUILD_DIR)/.build_flags
+CUR_BUILD_FLAGS := TRACE=$(ENABLE_TRACE) TEST=$(ENABLE_TEST) DEBUG=$(ENABLE_DEBUG) WAVE=$(WAVEFORM_NAME)
+OLD_BUILD_FLAGS := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
+
+ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
+.PHONY: $(TARGET_PATH)
+endif
+
+all: $(TARGET_PATH)
+
+debug trace: $(TARGET_PATH)
+	@:
+
+test: $(TARGET_PATH)
+	@echo "Running PCIe Simulation Test..."
+	@./$(TARGET_PATH) -v
+
+$(TARGET_PATH): $(HDL_SOURCES) $(CPP_SOURCES) $(COSIM_CPP_SOURCES)
+ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
+	@$(MAKE) clean
+endif
 	$(VERILATOR) -cc --exe -j 24 \
 		--top-module $(TOP_MODULE) \
 		$(HDL_SOURCES) \
@@ -87,41 +115,7 @@ $(TARGET): clean $(HDL_SOURCES) $(CPP_SOURCES) $(COSIM_CPP_SOURCES)
 		-LDFLAGS "$(strip $(LDFLAGS))" \
 		-o $(TARGET) \
 		--build 2>&1 | tr -s ' '
-
-trace: clean
-	$(VERILATOR) -cc --exe -j 24 \
-		--trace \
-		--top-module $(TOP_MODULE) \
-		$(HDL_SOURCES) \
-		$(CPP_SOURCES) \
-		$(COSIM_CPP_SOURCES) \
-		$(INC_FLAGS) \
-		--threads $(NUM_THREADS) \
-		--Mdir $(BUILD_DIR) \
-		$(VFLAGS) \
-		-CFLAGS "$(CFLAGS) -DENABLE_TRACE=1 -DWAVEFORM_NAME=$(WAVEFORM_NAME)" \
-		-LDFLAGS "$(strip $(LDFLAGS))" \
-		-o $(TARGET) \
-		--build 2>&1 | tr -s ' '
-
-test: clean
-	$(VERILATOR) -cc --exe -j 24 \
-		--trace \
-		--top-module $(TOP_MODULE) \
-		$(HDL_SOURCES) \
-		$(CPP_SOURCES) \
-		$(COSIM_CPP_SOURCES) \
-		$(TEST_CPP_SOURCES) \
-		$(INC_FLAGS) \
-		--threads $(NUM_THREADS) \
-		--Mdir $(BUILD_DIR) \
-		$(VFLAGS) \
-		-CFLAGS "$(CFLAGS) -DENABLE_TEST=1 -DENABLE_TRACE=$(ENABLE_TRACE) -DWAVEFORM_NAME=$(WAVEFORM_NAME)" \
-		-LDFLAGS "$(strip $(LDFLAGS))" \
-		-o $(TARGET) \
-		--build 2>&1 | tr -s ' '
-	@echo "Running PCIe Simulation Test..."
-	@./$(BUILD_DIR)/pcie_sim -v
+	@echo "$(CUR_BUILD_FLAGS)" > $(BUILD_FLAGS_FILE)
 
 wave:
 	gtkwave sim_waveform.gtkw &
@@ -129,6 +123,7 @@ wave:
 clean:
 	@echo "Cleaning build artifacts..."
 	@rm -rf $(BUILD_DIR)
-	@rm -f /tmp/*.sock
+	@rm -f /tmp/vfio-pcie.sock
+	@rm -f /tmp/pcie-cosim*.sock
 
 .PHONY: all trace clean wave debug

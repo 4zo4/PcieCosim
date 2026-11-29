@@ -66,7 +66,11 @@ int pcie_bridge_disconnect(void)
     if (socketChannel) {
         socketChannel->send(Protocol(PktType::NACK));
         socketChannel->disconnect();
-        usleep(1000); // let some time to terminate gracefully
+        if (pcieCosimPid > 0) {
+            int status;
+            waitpid(pcieCosimPid, &status, 0);
+            pcieCosimPid = 0;
+        }
         return 0;
     }
     return -1;
@@ -219,4 +223,3 @@ static void startPcieCosim(const SocketCfg_t *cfg)
         }
     }
 }
-
