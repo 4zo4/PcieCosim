@@ -11,34 +11,30 @@
 # This file is licensed under the MIT License.
 #
 import argparse
-from asyncio import subprocess
-import getpass
 import json
 import os
 import subprocess
-import shutil
-import signal
-import struct
 import sys
 import threading
 import time
 import traceback
 import re
 
-def install_system_packages(package_list):
-    """Update repositories and install a list of system packages."""
-    if not package_list:
-        return True
-    try:
-        print(f"[+] Processing system installation for: {', '.join(package_list)}")
-        subprocess.run(["sudo", "apt", "update"], check=True)
-        env = os.environ.copy()
-        env["DEBIAN_FRONTEND"] = "noninteractive"
-        subprocess.run(["sudo", "-E", "apt", "install", "-y"] + package_list, env=env, check=True)
-        return True
-    except subprocess.CalledProcessError as e:
-        print(f"[⚠️] Native package manager reported a failure: {e}")
-        return False
+CACHE_DIR = os.path.expanduser("~/.cache/embed_workspace")
+if CACHE_DIR not in sys.path:
+    sys.path.insert(0, CACHE_DIR)
+from workspace_backend import (
+    load_json,
+    install_system_packages
+)
+from net.vfio_user_pkt_sniffer import (
+    launch_wireshark,
+    setup_log_directory,
+    resolve_workspace_paths,
+    start_vfio_user_pkt_sniffer,
+    stop_vfio_user_pkt_sniffer
+)
+
 try:
     import pexpect
 except ModuleNotFoundError:
@@ -55,252 +51,6 @@ except ModuleNotFoundError:
     else:
         print("[⚠️] Please execute manually: sudo apt install python3-pexpect")
         sys.exit(1)
-
-def load_json(path):
-    if not os.path.exists(path):
-        return None
-
-    with open(path, "r") as f:
-        try:
-            return json.load(f)
-        except json.JSONDecodeError as e:
-            print(f"[⚠️] Error: Failed to parse '{path}'")
-            print(f"[⚠️] {path}:{e.lineno}:{e.colno}: {e.msg}")
-            sys.exit(1)
-
-def resolve_relative_paths():
-    """Calculate the absolute root directory of the project file"""
-    project_root = os.path.dirname(os.path.abspath(__file__))
-
-    log_dir = os.path.join(project_root, "logs")
-    log_file_path = os.path.join(log_dir, "pcie_backend.log")
-    pcap_file_path = os.path.join(log_dir, "vfio-user.pcap")
-    slog_file_path = os.path.join(log_dir, "sockdump.log")
-
-    search_anchors = [
-        os.path.abspath(os.path.join(project_root, "..")),
-        os.path.abspath(os.path.join(project_root, "..", "..")),
-        os.path.expanduser("~")
-    ]
-    image_root = None
-    for anchor in search_anchors:
-        possible_images_dir = os.path.join(anchor, "images")
-        if os.path.exists(possible_images_dir):
-            image_root = possible_images_dir
-            break
-    if image_root is None:
-        image_root = os.path.expanduser("~/images")
-
-    return project_root, log_dir, log_file_path, pcap_file_path, slog_file_path, image_root
-
-def setup_log_directory(dir_name, log_file_path, pcap_file_path, slog_file_path, max_backups=2):
-    """Create the log directory (if it doesn't exist) and
-       rotate old logs to preserve a history of executions."""
-    if not os.path.exists(dir_name):
-        os.makedirs(dir_name)
-        print(f"[Agent] Created logging directory: '{dir_name}/'")
-
-    files = [log_file_path, pcap_file_path, slog_file_path]
-
-    for target in files:
-        for i in range(max_backups - 1, 0, -1):
-            src = f"{target}.{i}"
-            dst = f"{target}.{i+1}"
-            if os.path.exists(src):
-                shutil.move(src, dst)
-        if os.path.exists(target) and os.path.getsize(target) > 0:
-            shutil.move(target, f"{target}.1")
-
-    print(f"[Agent] Rotated historical logs (max backups: {max_backups})")
-
-def start_vfio_user_pkt_sniffer(project_root, pcap_file_path, slog_file_path, socket_path="/tmp/vfio-pcie.sock"):
-    """Launch sockdump as a background root process to capture
-       low-level IPC data going across the UDS channel."""
-    print(f"[Agent] Arming vfio-user packet sniffer on {socket_path} writing to {pcap_file_path}...")
-
-    sockdump = os.path.join(project_root, "tools", "net", "sockdump.py")
-    with open(pcap_file_path, "w"): pass
-
-    print(f"[Agent] Starting {sockdump} with user output to {slog_file_path}", flush=True)
-
-    cmd = [
-        "sudo", "-n", "python3", sockdump,
-        "--format", "pcap", "--raw",
-        "--output", pcap_file_path,
-        "--flush",
-        socket_path
-    ]
-
-    try:
-        fd = open(slog_file_path, "w+", encoding="utf-8", errors="ignore", buffering=1)
-        sockdump_env = os.environ.copy()
-        sockdump_env["PYTHONUNBUFFERED"] = "1"
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=fd, # sockdump writes to the user via stderr
-            env=sockdump_env,
-            start_new_session=True,
-            cwd=project_root
-        )
-        proc.slog_fd = fd
-        proc.pcap_file_path = pcap_file_path
-        proc.wireshark_proc = None
-        proc.wlog_fd = None
-        proc.wpipe = None
-        print("[Agent] Waiting for sniffer to start...", flush=True)
-        time.sleep(3.0) # Allow the sniffer enough time to initialize and bind to the socket
-        if proc.poll() is not None:
-            print(f"\033[31m[Agent] Error: Sniffer terminated early with exit code {proc.returncode}\033[0m", flush=True)
-            try:
-                fd.seek(0)
-                err = fd.read()
-                print(f"\033[31m--- SOCKDUMP STDERR ROOT CAUSE ---\n{err if err.strip() else 'No stderr payload text written.\n'}-----------------------------------\033[0m", flush=True)
-            except Exception:
-                pass
-            fd.close()
-            return None
-
-        print(f"[Agent] Sniffer process started with PID {proc.pid}")
-        return proc
-
-    except Exception as ex:
-        print(f"\033[31m[Agent] Error: Failed to spawn sockdump sniffer: {ex}\033[0m", flush=True)
-        if 'fd' in locals():
-            fd.close()
-        return None
-
-def launch_wireshark(log_dir, sniffer_proc) -> None:
-    """Spawns Wireshark GUI tracker targeting the active flushed PCAP stream."""
-    if sniffer_proc is None or not hasattr(sniffer_proc, 'pcap_file_path'):
-        return
-
-    print(f"[Wireshark] Opening visualization pipe for {sniffer_proc.pcap_file_path}", flush=True)
-
-    wlog_path = os.path.join(log_dir, "wireshark.log")
-
-    if os.path.exists(wlog_path):
-        try: os.remove(wlog_path)
-        except Exception: pass
-
-    wireshark_pipe = f"tail -f -n +1 -c +0 {sniffer_proc.pcap_file_path} | wireshark -k -i -"
-
-    print(f"[Wireshark] Starting pipe '{wireshark_pipe}' with user output to {wlog_path}", flush=True)
-
-    try:
-        fd = open(wlog_path, "w+", encoding="utf-8", errors="ignore", buffering=1)
-
-        proc = subprocess.Popen(
-            wireshark_pipe,
-            shell=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=fd,
-            start_new_session=True
-        )
-
-        sniffer_proc.wireshark_proc = proc
-        sniffer_proc.wlog_fd = fd
-        sniffer_proc.wpipe = wireshark_pipe
-        time.sleep(1.5)
-
-        if proc.poll() is not None:
-            print(f"\033[31m[Wireshark] Error: Terminated early with exit code {proc.returncode}\033[0m", flush=True)
-            try:
-                fd.seek(0)
-                err = fd.read()
-                print(f"\033[31m--- WIRESHARK STDERR ROOT CAUSE ---\n{err if err.strip() else 'No stderr payload text written by graphic engine.\n'}-----------------------------------\033[0m", flush=True)
-            except Exception:
-                pass
-            fd.close()
-            sniffer_proc.wireshark_proc = None
-            return
-
-    except Exception as ex:
-        print(f"\033[31m[Wireshark] Error: Failed to spawn UI process: {ex}\033[0m", flush=True)
-        if 'fd' in locals():
-            fd.close()
-            return
-
-    print(f"[Wireshark] Pipe launched with PID {proc.pid}", flush=True)
-
-def stop_vfio_user_pkt_sniffer(sniffer_proc):
-    """Detach the eBPF kernel hooks and save the pcap file."""
-    if sniffer_proc is None:
-        return
-
-    if hasattr(sniffer_proc, 'wireshark_proc') and sniffer_proc.wireshark_proc:
-        if sniffer_proc.wireshark_proc.poll() is None:
-            print("[Wireshark] Closing visualization pipe", flush=True)
-            try:
-                pgid = os.getpgid(sniffer_proc.wireshark_proc.pid)
-                os.killpg(pgid, 15)
-                sniffer_proc.wireshark_proc.wait(timeout=2.0)
-            except Exception:
-                try:
-                    os.killpg(pgid, 9)
-                    sniffer_proc.wireshark_proc.wait(timeout=1.0)
-                except Exception:
-                    pass
-    try:
-        if sniffer_proc.poll() is None:
-            start_time = time.time()
-            terminated = False
-
-            try:
-                os.killpg(sniffer_proc.pid, signal.SIGINT)
-            except Exception as sig_err:
-                os.kill(sniffer_proc.pid, signal.SIGINT)
-            while time.time() - start_time < 4.0:
-                if sniffer_proc.poll() is not None:
-                    terminated = True
-                    break
-                time.sleep(0.1)
-
-            if not terminated:
-                print("[Agent] Forcing sniffer kill...", flush=True)
-                try:
-                    os.killpg(sniffer_proc.pid, signal.SIGKILL)
-                except Exception:
-                    os.kill(sniffer_proc.pid, signal.SIGKILL)
-                sniffer_proc.wait(timeout=1)
-
-    except Exception as ex:
-        print(f"\n\033[91m[Agent] Fatal: Exception thrown during sniffer teardown: {ex}\033[0m")
-        traceback.print_exc()
-    finally:
-        if hasattr(sniffer_proc, 'slog_fd') and sniffer_proc.slog_fd:
-            try: sniffer_proc.slog_fd.close()
-            except Exception: pass
-        if hasattr(sniffer_proc, 'wlog_fd') and sniffer_proc.wlog_fd:
-            try: sniffer_proc.wlog_fd.close()
-            except Exception: pass
-
-    if os.path.exists(sniffer_proc.pcap_file_path):
-        user = getpass.getuser()
-        group = user
-        os.system(f"sudo chown {user}:{group} {sniffer_proc.pcap_file_path}")
-        os.system(f"sudo chmod 664 {sniffer_proc.pcap_file_path}")
-        size = os.path.getsize(sniffer_proc.pcap_file_path)
-        print(f"[Agent] Packet trace size: {size} bytes committed to log tree")
-    else:
-        print(f"\033[31m[Agent] Error: pcap file not found at {sniffer_proc.pcap_file_path}\033[0m")
-
-    try:
-        import glob
-        temp_files = glob.glob("/tmp/wireshark_Standard input*.pcapng")
-
-        for temp_file in temp_files:
-            try:
-                if os.stat(temp_file).st_uid == os.getuid():
-                    os.remove(temp_file)
-            except Exception:
-                pass
-
-        if temp_files:
-            print(f"[Agent] Removed {len(temp_files)} temporary Wireshark swap files from /tmp", flush=True)
-    except Exception:
-        pass
 
 def continuous_line_drainer(bridge_or_qemu, backend_log):
     """
@@ -721,8 +471,15 @@ def main():
 
     print("\033[94m[Agent] Resolving workspace infrastructure layout...\033[0m")
 
-    project_root, log_dir, log_file_path, pcap_file_path, slog_file_path, image_root = resolve_relative_paths()
-    setup_log_directory(log_dir, log_file_path, pcap_file_path, slog_file_path, max_backups=2)
+    paths = resolve_workspace_paths(os.path.dirname(os.path.abspath(__file__)))
+    project_root = paths["project_root"]
+    log_dir = paths["log_dir"]
+    log_file_path = paths["backend_log"]
+    pcap_file_path = paths["pcap_file"]
+    slog_file_path = paths["sockdump_log"]
+
+    log_files = [log_file_path, pcap_file_path, slog_file_path]
+    setup_log_directory(log_dir, log_files, max_backups=2)
     backend_log = open(log_file_path, "wb", buffering=0)
 
     image_root = os.path.join(project_root, "third_party", "os", "images", "linux")
