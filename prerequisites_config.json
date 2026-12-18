@@ -39,7 +39,7 @@
       { "slug": "qemu/qemu", "id": "qemu", "type": "tools", "tag": "v11.1.0", "clone_depth": 1 },
       { "slug": "verilator/verilator", "id": "verilator", "type": "tools", "tag": "v5.050", "clone_depth": 1 },
       { "slug": "nutanix/libvfio-user", "id": "libvfiouser", "type": "tools", "symlink": "third_party/lib/libvfio-user"},
-      { "slug": "chili-chips-ba/openPCIE", "id": "openpcie", "type": "soc", "sparse": ["2.amd-rtl-with-Vivado-build", "2.rtl"], "symlink": "third_party/hw/openPCIE" }
+      { "slug": "chili-chips/openPCIE", "id": "openpcie", "type": "soc", "sparse": ["2.amd-rtl-with-Vivado-build", "2.rtl"], "symlink": "third_party/hw/openPCIE" }
     ]
   },
   "scopes": [
