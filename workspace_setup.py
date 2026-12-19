@@ -13,9 +13,19 @@ def clone_repo():
         if os.path.exists(CACHE_DIR):
             shutil.rmtree(CACHE_DIR)
         os.makedirs(os.path.dirname(CACHE_DIR), exist_ok=True)
-        subprocess.run(["git", "clone", "--depth=1", REPO_URL, CACHE_DIR], check=True)
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", REPO_URL, CACHE_DIR],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
     else:
-        subprocess.run(["git", "-C", CACHE_DIR, "pull", "--ff-only"], check=False)
+        subprocess.run(
+            ["git", "-C", CACHE_DIR, "pull", "-q", "--ff-only"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
 
 def copy_repo():
     os.makedirs(os.path.dirname(CACHE_DIR), exist_ok=True)
