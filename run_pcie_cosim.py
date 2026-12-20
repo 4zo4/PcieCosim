@@ -371,12 +371,12 @@ def run_test_4_irq_verification(qemu, profile, log_file_path):
         return False
 
 def parse_arguments(enable_dbg, enable_net):
-    parser = argparse.ArgumentParser(description="PCIe Co-Simulation Test Framework Agent")
+    parser = argparse.ArgumentParser(description="PCIe Co-Simulation Test Framework")
     parser.add_argument(
         "--distro",
         choices=["cirros", "fedora", "ubuntu"],
         default="cirros",
-        help="Specify the target guest OS distribution profile context to execute (default: cirros)"
+        help="Specify the guest OS distribution to execute (default: cirros)"
     )
     parser.add_argument(
         "--verbose", action="store_true",
