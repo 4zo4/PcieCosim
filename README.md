@@ -18,7 +18,7 @@ PCIe co-simulation framework using Verilator and QEMU vfio-user-pci with openPCI
 - **`tool/net/`**: The 'sockdump.py' packet sniffer tool and wireshark vfio-user protocol dissector
 - `build_vmlinuz.v6.8_pcie_cosim.sh`: Utility script adapting kernel compilation arrays with target co-simulation parameters.
 - `download_os_images.py`: Automation script parsing cloud distribution layers down to the execution image tree.
-- `run_pcie_agent.py`: System automation script wrapping QEMU guests alongside the target RTL Verilated simulation.
+- `run_pcie_cosim.py`: System automation script wrapping QEMU guests alongside the target RTL Verilated simulation.
 - `sim_waveform.gtkw`: GTKWave waveform trace file to load a generated `sim.vcd`.
 
 ## High Level Architecture Diagram
@@ -75,7 +75,7 @@ Execute the interactive `workspace_setup.py` script from the root directory to i
 ```
 For a complete first-time environment installation, use the menu interface to select `Linux kernel source tree`, `PCIe Co-Simulation Networking` and `Debug Tools`:
 
-<img src="images/pcie_cosim_setup-workspace.png" alt="App Dashboard" width="75%">
+<img src="docs/images/pcie_cosim_setup_workspace.png" alt="App Dashboard" width="75%">
 
 This installs QEMU, Verilator, openPCIE, and vfio-user lib sources, as weel as Linux kernel sources, vfio-user packet sniffer and GDB.
 
@@ -138,17 +138,19 @@ The default co-simulation build options can be modified in `/path/to/your/local/
 
 ### 4. Run
 
-Execute the `run_pcie_agent.py` script to start PCIe co-simulation with QEMU, bridge daemon, and RTL PCIe AXI RAM endpoint simulation:
+Execute the `run_pcie_cosim.py` script to start PCIe co-simulation with QEMU, bridge daemon, and RTL PCIe AXI RAM endpoint simulation:
+
+<img src="docs/images/run-pcie-cosim-help.png" alt="App Dashboard" width="75%">
 
 ```text
-chmod +x /path/to/your/local/PcieCosim/run_pcie_agent.py
-./run_pcie_agent.py -h
-usage: run_pcie_agent.py [-h] [--distro {cirros,fedora,ubuntu}] [--verbose] [--debug] [--sniffer] [--bridge]
-PCIe Co-Simulation Test Framework Agent
+chmod +x /path/to/your/local/PcieCosim/run_pcie_cosim.py
+./run_pcie_cosim.py -h
+usage: run_pcie_cosim.py [-h] [--distro {cirros,fedora,ubuntu}] [--verbose] [--debug] [--sniffer] [--bridge]
+PCIe Co-Simulation Test Framework
 options:
   -h, --help            show this help message and exit
   --distro {cirros,fedora,ubuntu}
-                        Specify the target guest OS distribution profile context to execute (default: cirros)
+                        Specify the guest OS distribution to execute (default: cirros)
   --verbose             Enable verbose for the PCIe Co-Simulation Bridge execution
   --debug               Enable GDB server and stop guest CPU at startup
   --sniffer             Launch packet sniffer to capture QEMU vfio-user traffic
@@ -157,16 +159,16 @@ options:
 
 To run co-simulation with CirrOS Linux distribution do:
 ```text
-    ./run_pcie_agent.py
+    ./run_pcie_cosim.py
 ```
 
 To run co-simulation with Fedora or Ubuntu distribution do
 ```text
-    /path/to/your/local/PcieCosim/run_pcie_agent.py --distro fedora|ubuntu
+    /path/to/your/local/PcieCosim/run_pcie_cosim.py --distro fedora|ubuntu
 ```
 #### 4.1 Run Agent Configuration settings
 
-You can configure the following variables in `run_pcie_agent.py`:
+You can configure the following variables in `run_pcie_cosim.py`:
 
 - `enableAutomatedTest`: Enables or disables the automated verification test suite (True/False).
 - `testMatrix`: Selects the specific test cases to execute (default: `[1, 2, 3, 4]`).
@@ -177,7 +179,7 @@ You can configure the following variables in `run_pcie_agent.py`:
 
 Use the `workspace_setup.py` script to uninstall, purge, or remove project-specific components:
 
-<img src="images/pcie_cosim_workspace_setup_help.png" alt="App Dashboard" width="75%">
+<img src="docs/images/pcie_cosim_workspace_setup_help.png" alt="App Dashboard" width="75%">
 
 ### 5.2 Optional
 
@@ -189,22 +191,22 @@ To visualize PCIe Simulation RTL signalling install GTKWave:
 ```
 You can see the simulation traces by running `make wave` or `gtkwave sim_waveform.gtkw`.
 
-<img src="images/gtkwave-sim-waveform-trace.png" alt="App Dashboard" width="75%">
+<img src="docs/images/gtkwave-sim-waveform-trace.png" alt="App Dashboard" width="75%">
 
 #### 5.2.2 Wireshark Packet Sniffer
 
 To run co-simulation with live vfio-user packet sniffing:
 ```text
-    ./run_pcie_agent.py --sniffer
+    ./run_pcie_cosim.py --sniffer
 ```
 
 This opens a Wireshark popup window with the active vfio-user packet stream.
 
 A `vfio-user.pcap` file will be generated in `/path/to/your/local/PcieCosim/logs`.
 
-<img src="images/wireshark_vfio_user_capture.png" alt="App Dashboard" width="50%">
-<img src="images/wireshark_vfio_user_irq_set_req_capture.png" alt="App Dashboard" width="50%">
-<img src="images/wireshark_vfio_user_irq_set_rsp_capture.png" alt="App Dashboard" width="50%">
+<img src="docs/images/wireshark_vfio_user_capture.png" alt="App Dashboard" width="50%">
+<img src="docs/images/wireshark_vfio_user_irq_set_req_capture.png" alt="App Dashboard" width="50%">
+<img src="docs/images/wireshark_vfio_user_irq_set_rsp_capture.png" alt="App Dashboard" width="50%">
 
 ### 5.2 Fedora or Ubuntu Linux Distribution
 
